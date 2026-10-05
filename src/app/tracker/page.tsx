@@ -14,6 +14,7 @@ import {
 } from "@/lib/tracker";
 import { Category, fetchCategories } from "@/lib/reports";
 import { getCategoryEmoji } from "@/lib/categories";
+import DemoBanner from "@/components/DemoBanner";
 
 // Dynamically import Leaflet TrackerMap with SSR disabled
 const TrackerMap = dynamic(() => import("@/components/TrackerMap"), {
@@ -220,6 +221,8 @@ function TrackerContent() {
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 px-4 py-6 sm:px-6 lg:px-8 max-w-7xl mx-auto flex flex-col justify-between">
       <div className="space-y-6">
+        <DemoBanner />
+
         {/* Navigation & Header */}
         <header className="space-y-3">
           <div className="flex items-center justify-between">

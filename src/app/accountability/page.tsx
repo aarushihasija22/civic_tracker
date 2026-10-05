@@ -12,6 +12,7 @@ import {
   formatHours,
   formatRatePer1k,
 } from "@/lib/transparency";
+import DemoBanner from "@/components/DemoBanner";
 
 export default function AccountabilityPage() {
   const [scoreboard, setScoreboard] = useState<ScoreboardStats | null>(null);
@@ -60,6 +61,8 @@ export default function AccountabilityPage() {
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 px-4 py-8 sm:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto space-y-8">
+        <DemoBanner />
+
         {/* Navigation Bar */}
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
           <Link

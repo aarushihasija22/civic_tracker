@@ -13,6 +13,8 @@ import {
 import { getCategoryEmoji } from "@/lib/categories";
 import SimulateRainToggle from "@/components/SimulateRainToggle";
 import { getSlaOverview, SlaOverviewItem, formatHours } from "@/lib/sla";
+import DemoBanner from "@/components/DemoBanner";
+import { toCsv, downloadCsv, CsvColumn } from "@/lib/csv";
 
 const STATUS_CONFIG: Record<
   string,
@@ -201,6 +203,55 @@ export default function OfficerDashboardPage() {
     }));
   };
 
+  const handleExportCsv = () => {
+    if (displayedQueue.length === 0) return;
+
+    const columns: CsvColumn<OfficerQueueItem>[] = [
+      { header: "Rank", accessor: (_row, idx) => idx + 1 },
+      { header: "ID", accessor: (row) => row.id },
+      { header: "Category", accessor: (row) => row.category_label || row.category },
+      { header: "Status", accessor: (row) => row.status },
+      { header: "Priority Score", accessor: (row) => row.priority_score },
+      { header: "Priority Band", accessor: (row) => row.priority_band },
+      { header: "Reasons", accessor: (row) => row.reasons_text || "" },
+      { header: "People Affected", accessor: (row) => row.unique_reporters },
+      { header: "Ward", accessor: (row) => row.ward_name || "" },
+      { header: "Department", accessor: (row) => row.department_name || "" },
+      { header: "Assigned Officer", accessor: (row) => row.assigned_to_name || "Unassigned" },
+      { header: "Latitude", accessor: (row) => row.lat },
+      { header: "Longitude", accessor: (row) => row.lng },
+      {
+        header: "Google Maps Link",
+        accessor: (row) => `https://www.google.com/maps?q=${row.lat},${row.lng}`,
+      },
+      { header: "Created At", accessor: (row) => row.created_at },
+      { header: "Days Open", accessor: (row) => row.days_open },
+      { header: "SLA Target Hours", accessor: (row) => row.sla_hours ?? "" },
+      {
+        header: "SLA State",
+        accessor: (row) => {
+          const sla = slaMap.get(row.id);
+          return sla?.state || "";
+        },
+      },
+      {
+        header: "SLA Time Remaining",
+        accessor: (row) => {
+          const sla = slaMap.get(row.id);
+          if (!sla || sla.hours_remaining === null || sla.hours_remaining === undefined) {
+            return "";
+          }
+          return sla.hours_remaining;
+        },
+      },
+    ];
+
+    const todayStr = new Date().toISOString().split("T")[0];
+    const filename = `civic-queue-${todayStr}.csv`;
+    const csvContent = toCsv(displayedQueue, columns);
+    downloadCsv(filename, csvContent);
+  };
+
   const handleSignOut = async () => {
     await signOutOfficer();
     router.replace("/officer/login");
@@ -224,6 +275,8 @@ export default function OfficerDashboardPage() {
   return (
     <main className="min-h-screen bg-slate-50 pb-16">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
+        <DemoBanner />
+
         {/* Officer Header */}
         <header className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -291,10 +344,20 @@ export default function OfficerDashboardPage() {
 
             <div className="flex items-center gap-3">
               {lastUpdated && (
-                <span className="text-xs text-slate-500 font-medium">
+                <span className="text-xs text-slate-500 font-medium hidden sm:inline">
                   Updated {lastUpdated}
                 </span>
               )}
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                disabled={displayedQueue.length === 0}
+                aria-label="Export filtered queue to CSV"
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 hover:text-slate-900 active:scale-95 transition-all shadow-2xs min-h-[44px] cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
+              >
+                <span>📥</span>
+                <span>Export CSV</span>
+              </button>
               <button
                 type="button"
                 onClick={() => loadQueue(true)}
