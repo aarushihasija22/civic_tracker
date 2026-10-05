@@ -43,6 +43,15 @@ export default function Home() {
           >
             Public tracker
           </Link>
+
+          <div className="pt-2">
+            <Link
+              href="/how-scoring-works"
+              className="text-xs sm:text-sm font-medium text-slate-500 hover:text-blue-600 transition-colors underline underline-offset-4 inline-flex items-center min-h-[44px]"
+            >
+              How scoring works
+            </Link>
+          </div>
         </div>
       </section>
 

@@ -388,6 +388,14 @@ export default function IssueDetailPage() {
                 </span>
               </div>
             )}
+            {issue.score_breakdown.equity_adjustment > 0 && (
+              <div className="flex justify-between py-2 text-purple-700 bg-purple-50/50 px-1 rounded">
+                <span>Fairness / Equity Adjustment</span>
+                <span className="font-bold">
+                  +{issue.score_breakdown.equity_adjustment} pts
+                </span>
+              </div>
+            )}
           </div>
           <p className="mt-2.5 text-[11px] text-slate-400 text-center leading-normal">
             Ward density values are simulated. Road and place data: OpenStreetMap contributors. Weather: Open-Meteo.

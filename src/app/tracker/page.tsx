@@ -268,6 +268,13 @@ function TrackerContent() {
               </Link>
               <span className="text-slate-300">|</span>
               <Link
+                href="/accountability"
+                className="text-xs sm:text-sm font-semibold text-purple-600 hover:text-purple-800 underline underline-offset-4 inline-flex items-center min-h-[44px]"
+              >
+                Accountability →
+              </Link>
+              <span className="text-slate-300">|</span>
+              <Link
                 href="/officer/login"
                 className="text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900 underline underline-offset-4 inline-flex items-center min-h-[44px]"
               >
