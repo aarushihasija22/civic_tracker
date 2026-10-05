@@ -454,6 +454,7 @@ export default function HowScoringWorksPage() {
             <li>Road network and place landmarks are provided by <strong>OpenStreetMap contributors</strong> and may have community variations.</li>
             <li>Precipitation forecasts and rain intensity readings are retrieved from <strong>Open-Meteo</strong> APIs.</li>
             <li>Administrative escalation hierarchy is simulated for civic auditing demonstrations.</li>
+            <li>Photos are checked by an AI model (Google Gemini) before a report is accepted. It can be wrong, so uncertain photos are flagged for an officer instead of silently accepted. Photos are sent to Google for analysis.</li>
           </ul>
         </section>
 

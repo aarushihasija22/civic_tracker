@@ -18,6 +18,7 @@ import {
 } from "@/lib/officer";
 import { compressImage } from "@/lib/reports";
 import { getCategoryEmoji } from "@/lib/categories";
+import { supabase } from "@/lib/supabase/client";
 
 const STATUS_CONFIG: Record<
   string,
@@ -84,6 +85,18 @@ export default function OfficerIssuePage() {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Photo Checks (Step 10A)
+  const [photoChecks, setPhotoChecks] = useState<
+    Array<{
+      photo_url: string;
+      verdict: string;
+      code: string;
+      detected_category: string | null;
+      confidence: number | null;
+      created_at: string;
+    }>
+  >([]);
+
   // Resolution Form State
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -117,7 +130,7 @@ export default function OfficerIssuePage() {
     initOfficer();
   }, [router]);
 
-  // 2. Fetch issue data and eligible assignees
+  // 2. Fetch issue data, photo checks, and eligible assignees
   const loadIssue = useCallback(async () => {
     if (!issueId) return;
     setFetchError(null);
@@ -133,6 +146,15 @@ export default function OfficerIssuePage() {
         if (data.assigned_to) {
           setSelectedAssignee(data.assigned_to);
         }
+      }
+
+      // Fetch officer photo checks via RPC
+      const { data: checksData, error: checksError } = await supabase.rpc(
+        "officer_photo_checks",
+        { p_issue_id: issueId }
+      );
+      if (!checksError && Array.isArray(checksData)) {
+        setPhotoChecks(checksData);
       }
     } catch (err: any) {
       setFetchError(err?.message || "Failed to load issue.");
@@ -470,6 +492,66 @@ export default function OfficerIssuePage() {
                   alt="Original report evidence"
                   className="w-full h-full object-cover max-h-80"
                 />
+              </div>
+            </div>
+          )}
+
+          {/* Photo Check (Step 10A) */}
+          {photoChecks && photoChecks.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-slate-100">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500 block">
+                Photo Check
+              </span>
+              <div className="space-y-2">
+                {photoChecks.map((pc, idx) => {
+                  let badgeLabel = "Not verified";
+                  let badgeStyle = "bg-slate-100 text-slate-700 border-slate-300";
+
+                  if (pc.verdict === "pass") {
+                    badgeLabel = "Verified";
+                    badgeStyle = "bg-emerald-100 text-emerald-800 border-emerald-300";
+                  } else if (pc.verdict === "review") {
+                    badgeLabel = "Needs review";
+                    badgeStyle = "bg-amber-100 text-amber-800 border-amber-300";
+                  } else if (pc.verdict === "reject") {
+                    badgeLabel = "Rejected";
+                    badgeStyle = "bg-rose-100 text-rose-800 border-rose-300";
+                  }
+
+                  const confidencePct =
+                    pc.confidence !== null && pc.confidence !== undefined
+                      ? `${Math.round(Number(pc.confidence) * 100)}%`
+                      : null;
+
+                  const detectedLabel = pc.detected_category
+                    ? pc.detected_category.replace(/_/g, " ")
+                    : "Unclassified";
+
+                  return (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full font-semibold border ${badgeStyle}`}
+                        >
+                          {badgeLabel}
+                        </span>
+                        <span className="text-slate-800 font-medium capitalize">
+                          {detectedLabel}
+                          {confidencePct ? ` (${confidencePct})` : ""}
+                        </span>
+                      </div>
+                      <span className="text-slate-400 text-[11px]">
+                        {new Date(pc.created_at).toLocaleString([], {
+                          dateStyle: "short",
+                          timeStyle: "short",
+                        })}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

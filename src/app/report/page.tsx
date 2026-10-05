@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import {
@@ -15,6 +15,13 @@ import {
   checkDuplicates,
 } from "@/lib/reports";
 import DuplicatePrompt from "@/components/DuplicatePrompt";
+import PhotoCheckStatus from "@/components/PhotoCheckStatus";
+import {
+  analyzePhoto,
+  checkPhoto,
+  PhotoVerdictResult,
+  photoCodeMessage,
+} from "@/lib/photoCheck";
 
 // Dynamically import Leaflet LocationPicker component with SSR disabled
 const LocationPicker = dynamic(() => import("@/components/LocationPicker"), {
@@ -46,6 +53,13 @@ export default function ReportPage() {
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoLat, setPhotoLat] = useState<number | null>(null);
   const [photoLng, setPhotoLng] = useState<number | null>(null);
+
+  // Photo verification & upload state
+  const [uploadedPhotoUrl, setUploadedPhotoUrl] = useState<string | null>(null);
+  const [uploadedPhotoPath, setUploadedPhotoPath] = useState<string | null>(null);
+  const [isCheckingPhoto, setIsCheckingPhoto] = useState<boolean>(false);
+  const [photoVerdict, setPhotoVerdict] = useState<PhotoVerdictResult | null>(null);
+  const prevCategoryRef = useRef<string>("");
 
   const [selectedCategory, setSelectedCategory] = useState<string>("");
   const [selectedSeverity, setSelectedSeverity] = useState<string>("moderate");
@@ -107,6 +121,14 @@ export default function ReportPage() {
     loadCategories();
   }, []);
 
+  // Category key-to-label map for UI messaging
+  const categoryMap = useMemo(() => {
+    return categories.reduce<Record<string, string>>((acc, cat) => {
+      acc[cat.key] = cat.label;
+      return acc;
+    }, {});
+  }, [categories]);
+
   // 3. Request GPS location on initial load
   const requestBrowserGps = () => {
     if (!navigator.geolocation) {
@@ -133,8 +155,8 @@ export default function ReportPage() {
     requestBrowserGps();
   }, []);
 
-  // 4. Handle photo file selection and record instant GPS reading
-  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // 4. Handle photo file selection and record instant GPS reading, then immediately upload & verify
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -142,6 +164,11 @@ export default function ReportPage() {
     const objectUrl = URL.createObjectURL(file);
     setPhotoPreview(objectUrl);
     setSubmitError(null);
+
+    // Discard previous uploaded photo & verdict
+    setUploadedPhotoUrl(null);
+    setUploadedPhotoPath(null);
+    setPhotoVerdict(null);
 
     // Record GPS reading at the exact instant the photo is chosen
     if (navigator.geolocation) {
@@ -164,7 +191,86 @@ export default function ReportPage() {
       setPhotoLng(null);
       setGpsStatus("unavailable");
     }
+
+    // Ensure session is available
+    let user = currentUser;
+    if (!user) {
+      const { user: authedUser } = await signInAnonymouslyIfNeeded();
+      if (authedUser) {
+        user = authedUser;
+        setCurrentUser(authedUser);
+      }
+    }
+
+    if (!user) {
+      setSubmitError("Authenticating session... Please re-select the photo.");
+      return;
+    }
+
+    setIsCheckingPhoto(true);
+
+    try {
+      // Step A: Compress image in browser (max 1280px, quality 0.8)
+      const compressedBlob = await compressImage(file, 1280, 0.8);
+
+      // Step B: Upload to report-photos bucket at {userId}/{uuid}.jpg
+      const { publicUrl, path, error: uploadErr } = await uploadReportPhoto(
+        user.id,
+        compressedBlob
+      );
+
+      if (uploadErr || !publicUrl || !path) {
+        throw new Error(
+          uploadErr?.message || "Failed to upload photo for verification."
+        );
+      }
+
+      setUploadedPhotoUrl(publicUrl);
+      setUploadedPhotoPath(path);
+
+      // Step C: Trigger server-side AI analysis
+      await analyzePhoto(path);
+
+      // Step D: Trigger database verdict evaluation
+      let { data: verdictData } = await checkPhoto(publicUrl, selectedCategory);
+
+      // If code is 'missing', re-run analysis once automatically
+      if (verdictData?.code === "missing") {
+        await analyzePhoto(path);
+        const retryCheck = await checkPhoto(publicUrl, selectedCategory);
+        verdictData = retryCheck.data;
+      }
+
+      setPhotoVerdict(verdictData);
+    } catch (err: any) {
+      setSubmitError(err?.message || "Failed to verify photo.");
+    } finally {
+      setIsCheckingPhoto(false);
+    }
   };
+
+  // Re-run ONLY check_photo (not upload, not Gemini) when selectedCategory changes on an uploaded photo
+  useEffect(() => {
+    if (!uploadedPhotoUrl || !selectedCategory) return;
+    if (prevCategoryRef.current === selectedCategory) return;
+    prevCategoryRef.current = selectedCategory;
+
+    let isCancelled = false;
+    setIsCheckingPhoto(true);
+
+    checkPhoto(uploadedPhotoUrl, selectedCategory).then(({ data }) => {
+      if (!isCancelled && data) {
+        setPhotoVerdict(data);
+      }
+      if (!isCancelled) {
+        setIsCheckingPhoto(false);
+      }
+    });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [selectedCategory, uploadedPhotoUrl]);
 
   // 5. Handle form reset to report another issue
   const handleResetForm = () => {
@@ -172,6 +278,10 @@ export default function ReportPage() {
     setPhotoPreview(null);
     setPhotoLat(null);
     setPhotoLng(null);
+    setUploadedPhotoUrl(null);
+    setUploadedPhotoPath(null);
+    setPhotoVerdict(null);
+    setIsCheckingPhoto(false);
     setDescription("");
     setIsAnonymous(false);
     setOnBehalf(false);
@@ -186,10 +296,15 @@ export default function ReportPage() {
     requestBrowserGps();
   };
 
-  // 6. Execute report submission to backend (handles compression, upload, RPC)
+  // 6. Execute report submission to backend (reuses uploaded photo URL, unchanged submit_report RPC)
   const executeSubmission = async (existingIssueId: string | null = null) => {
     if (!photoFile) {
       setSubmitError("Photo evidence is mandatory to submit a report.");
+      return;
+    }
+
+    if (!uploadedPhotoUrl) {
+      setSubmitError("Photo has not finished uploading. Please wait a moment.");
       return;
     }
 
@@ -202,22 +317,7 @@ export default function ReportPage() {
     setSubmitError(null);
 
     try {
-      // Step A: Compress image in browser (max 1280px, quality 0.8)
-      const compressedBlob = await compressImage(photoFile, 1280, 0.8);
-
-      // Step B: Upload to report-photos bucket
-      const { publicUrl, error: uploadErr } = await uploadReportPhoto(
-        currentUser.id,
-        compressedBlob
-      );
-
-      if (uploadErr || !publicUrl) {
-        throw new Error(
-          uploadErr?.message || "Failed to upload photo. Please try again."
-        );
-      }
-
-      // Step C: Call submit_report RPC
+      // Call submit_report RPC reusing the already uploaded photo URL
       const { data, error: rpcErr } = await submitReport({
         category: selectedCategory,
         severity: selectedSeverity,
@@ -226,7 +326,7 @@ export default function ReportPage() {
         lng: pinLng,
         photoLat: photoLat,
         photoLng: photoLng,
-        photoUrl: publicUrl,
+        photoUrl: uploadedPhotoUrl,
         isAnonymous,
         onBehalf,
         existingIssueId: existingIssueId || null,
@@ -240,12 +340,27 @@ export default function ReportPage() {
         throw new Error("No response received from scoring engine.");
       }
 
-      // Step D: Show success screen with server-generated score
+      // Show success screen with server-generated score
       setSubmittedResult(data);
       setDuplicateCandidates(null);
     } catch (err: any) {
       const errMsg = err?.message || String(err);
-      if (errMsg.includes("Photo location is too far from the pin")) {
+      if (errMsg.includes("Photo check failed")) {
+        const code = errMsg.split("Photo check failed:")[1]?.trim() || "missing";
+        setSubmitError(
+          photoCodeMessage(
+            code,
+            photoVerdict?.detected_category,
+            selectedCategory,
+            categoryMap
+          )
+        );
+        if (uploadedPhotoUrl) {
+          checkPhoto(uploadedPhotoUrl, selectedCategory).then(({ data }) => {
+            if (data) setPhotoVerdict(data);
+          });
+        }
+      } else if (errMsg.includes("Photo location is too far from the pin")) {
         setSubmitError(
           "Photo location is too far from the pin (>200m). Please move the pin closer to where the photo was taken."
         );
@@ -388,6 +503,24 @@ export default function ReportPage() {
               </span>
             )}
           </div>
+
+          {/* Photo Verification Status Banner */}
+          {photoVerdict?.verdict === "review" && (
+            <div className="flex justify-center">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                <span>⚠️</span>
+                <span>Photo flagged for officer review</span>
+              </span>
+            </div>
+          )}
+          {photoVerdict?.verdict === "unchecked" && (
+            <div className="flex justify-center">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-300">
+                <span>ℹ️</span>
+                <span>Photo not verified</span>
+              </span>
+            </div>
+          )}
 
           {/* Priority Score Hero Card */}
           <div
@@ -651,6 +784,16 @@ export default function ReportPage() {
                 </span>
               </button>
             )}
+
+            {/* AI Photo Check Status */}
+            <PhotoCheckStatus
+              isChecking={isCheckingPhoto}
+              verdictResult={photoVerdict}
+              chosenCategory={selectedCategory}
+              categoryMap={categoryMap}
+              onSwitchCategory={(newCat) => setSelectedCategory(newCat)}
+              onApplySeverity={(newSev) => setSelectedSeverity(newSev)}
+            />
           </div>
 
           {/* STEP 2: Category Selector */}
@@ -819,7 +962,14 @@ export default function ReportPage() {
           <div className="pt-2">
             <button
               type="submit"
-              disabled={isSubmitting || isCheckingDuplicates || !photoFile}
+              disabled={
+                isSubmitting ||
+                isCheckingDuplicates ||
+                !photoFile ||
+                isCheckingPhoto ||
+                !uploadedPhotoUrl ||
+                photoVerdict?.verdict === "reject"
+              }
               className="w-full flex items-center justify-center rounded-xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed transition-all px-6 py-4 text-white font-semibold text-base shadow-sm shadow-blue-500/20 min-h-[48px]"
             >
               {isCheckingDuplicates ? (
@@ -830,7 +980,12 @@ export default function ReportPage() {
               ) : isSubmitting ? (
                 <div className="flex items-center gap-2">
                   <span className="animate-spin text-lg">⏳</span>
-                  <span>Uploading &amp; Submitting...</span>
+                  <span>Submitting...</span>
+                </div>
+              ) : isCheckingPhoto ? (
+                <div className="flex items-center gap-2">
+                  <span className="animate-spin text-lg">⏳</span>
+                  <span>Checking photo...</span>
                 </div>
               ) : (
                 <span>Submit Report</span>

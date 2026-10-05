@@ -229,7 +229,7 @@ export function compressImage(
 export async function uploadReportPhoto(
   userId: string,
   imageBlob: Blob
-): Promise<{ publicUrl: string; error: Error | null }> {
+): Promise<{ publicUrl: string; path: string; error: Error | null }> {
   try {
     const filename = `${userId}/${crypto.randomUUID()}.jpg`;
     const { error: uploadError } = await supabase.storage
@@ -240,7 +240,7 @@ export async function uploadReportPhoto(
       });
 
     if (uploadError) {
-      return { publicUrl: "", error: uploadError };
+      return { publicUrl: "", path: "", error: uploadError };
     }
 
     const { data: urlData } = supabase.storage
@@ -250,14 +250,16 @@ export async function uploadReportPhoto(
     if (!urlData?.publicUrl) {
       return {
         publicUrl: "",
+        path: filename,
         error: new Error("Failed to generate public URL for uploaded photo"),
       };
     }
 
-    return { publicUrl: urlData.publicUrl, error: null };
+    return { publicUrl: urlData.publicUrl, path: filename, error: null };
   } catch (err: any) {
     return {
       publicUrl: "",
+      path: "",
       error: err instanceof Error ? err : new Error(String(err)),
     };
   }
